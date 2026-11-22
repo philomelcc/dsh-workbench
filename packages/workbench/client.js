@@ -5170,10 +5170,13 @@ body[data-wb-paper="1"] [class*="_hoverPath"] {
     // style tag used to be injected with the plugin, so turning the switch off
     // left the spinner hidden with nothing drawing in its place.
     var HIDDEN_SPINNER_STYLE = `
+/* Only the session rows swap their spinner for the flowing glow. The
+   background-task button keeps its own ring: hiding it left an empty slot on
+   the left of the pill and the label drifted out of place. */
 div[data-row-key^="session:"]:has(svg[data-state="ongoing"]) svg[data-state="ongoing"],
-.dsh-glow-on svg[data-state="ongoing"],
-.dsh-glow-on [data-state="ongoing"],
-.dsh-glow-on > span:first-child > svg {
+div[data-row-key^="session:"].dsh-glow-on > span:first-child > svg,
+.dsh-glow-on svg[data-state="ongoing"]:not(button[aria-label*="后台任务"] *):not(button[aria-label*="background task"] *),
+.dsh-glow-on [data-state="ongoing"]:not(button[aria-label*="后台任务"] *):not(button[aria-label*="background task"] *) {
   display: none !important;
 }
 `;
