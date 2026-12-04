@@ -1,6 +1,6 @@
 {
   "name": "@philomelcc/dsh-workbench",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "type": "module",
   "description": "Workbench shell for DeepSeek Harness: a view/page module API, shared UI primitives and a top-bar switcher.",
   "license": "MIT",
@@ -30,6 +30,7 @@
   "files": [
     "index.js",
     "client.js",
+    "lib",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg"
@@ -51,5 +52,8 @@
         "@deepseek-ai/dsh-client-ui-chat"
       ]
     }
+  },
+  "dependencies": {
+    "koffi": "^2.16.3"
   }
 }

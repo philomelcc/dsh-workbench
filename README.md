@@ -40,6 +40,14 @@ DeepSeek Harness 的 Web UI 以会话为中心。这个项目把它变成工作�
 | 重启按钮 | 开 | 一键重启 Web 宿主；**需要外部管理器**：设 `DSH_RESTART_TASK`（Windows 计划任务名）或 `DSH_RESTART_CMD`（任意命令）。没配时按钮只提示，不会把服务关掉 |
 | 进行中光效 | 开 | 会话运行中时，左侧列表行外的流动光效 |
 | 单次消耗估计 | 开 | 每轮对话结束时显示这轮的 token 与费用估算 |
+| 密钥管理 | 开 | 「密钥」页：本机加密保存 API Key / Token，AI 只能按用途检索、由 Host 代发请求使用，读不到明文 |
+
+### 密钥库
+
+- 值用 **Windows DPAPI** 加密后存 `$DSH_HOME/key-vault/vault.json`（只有 `cipher` 字段是密文），页面与工具都只显示掩码；审计在 `audit.jsonl`，不含内容。
+- 页面不提供「查看明文 / 复制」，因为剪贴板同样能被本机程序读到。
+- Agent 侧三个工具：`key_search`（按名称/用途/备注/标签检索）、`key_annotate`（改名称/用途/备注/标签）、`key_use`（Host 在内存里解值后代发 HTTP，支持 bearer / 自定义头 / query / basic；响应里若回显密钥会替换成 `[redacted]`）。
+- 只支持 Windows；只做 HTTP 代发（跑 `gh`/`aws` 这类 CLI 需要密钥时做不了）。加密靠 koffi 调 `crypt32.dll`。
 
 如果你只想要导航分层，其余交给别的插件——在设置页里把对应开关关掉就行，状态存在 `localStorage`，下次打开仍然生效。设置页同时列出**当前注册的模块**（它们就是第二行里的标签）。
 

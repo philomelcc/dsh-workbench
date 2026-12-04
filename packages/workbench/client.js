@@ -26,14 +26,15 @@
     // who only wants the tab row can turn the rest off and let another plugin
     // own balances, themes or cost estimates. Every switch defaults to on, so
     // installing the shell keeps the previous behaviour.
-    const FEATURE_KEYS = ['theme', 'balance', 'restart', 'glow', 'cost'];
-    const FEATURE_DEFAULTS = { theme: true, balance: true, restart: true, glow: true, cost: true };
+    const FEATURE_KEYS = ['theme', 'balance', 'restart', 'glow', 'cost', 'keys'];
+    const FEATURE_DEFAULTS = { theme: true, balance: true, restart: true, glow: true, cost: true, keys: true };
     const FEATURE_LABELS = {
       theme: { title: '主题切换', hint: '顶部栏的深色 / 浅色 / 纸色三个色块' },
       balance: { title: '余额显示', hint: '顶部栏的账户余额' },
       restart: { title: '重启按钮', hint: '顶部栏的一键重启（需要外部管理器）' },
       glow: { title: '进行中光效', hint: '会话运行中时列表行的流动光效' },
       cost: { title: '单次消耗估计', hint: '每轮对话结束时显示的 token 与费用估算' },
+      keys: { title: '密钥管理', hint: '「密钥」页：本机加密保存密钥，AI 只能按用途检索与代用' },
     };
 
     function createFeaturesStore() {
@@ -371,6 +372,529 @@
     }
 
     // ---------- the public workbench API ----------
+    // 密钥页用到这些 hook（外壳自身都用 React.useXxx）
+    const { useState, useEffect, useCallback } = React;
+
+    function KeysIcon(props) {
+      const size = props.size || 20;
+      return h('svg', {
+        viewBox: '0 0 24 24', width: size, height: size, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.7,
+        strokeLinecap: 'round', strokeLinejoin: 'round',
+      },
+        h('circle', { cx: 8, cy: 12, r: 4.2 }),
+        h('path', { d: 'M12.2 12h8.3' }),
+        h('path', { d: 'M17.4 12v3' }),
+        h('path', { d: 'M20.5 12v2.2' }),
+        h('circle', { cx: 8, cy: 12, r: 1.1, fill: 'currentColor', stroke: 'none' }),
+      );
+    }
+
+    async function keysApi(path, body) {
+      const options = body === undefined
+        ? { cache: 'no-store' }
+        : {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            cache: 'no-store',
+          };
+      const response = await fetch(path, options);
+      const json = await response.json().catch(() => ({ ok: false, error: '响应不是 JSON' }));
+      if (!json.ok) throw new Error(json.error || `HTTP ${response.status}`);
+      return json;
+    }
+
+    function whenText(iso) {
+      if (!iso) return '从未使用';
+      try {
+        const date = new Date(iso);
+        if (Number.isNaN(date.getTime())) return iso;
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+      } catch {
+        return iso;
+      }
+    }
+
+    // ── 样式（三主题都由 --dsw-alias-* 跟随） ──────────────────────────
+    const KEYS_STYLE_TEXT = `
+      .wbk-page { height: 100%; width: 100%; max-width: 1040px; margin: 0 auto; box-sizing: border-box;
+        overflow-y: auto; padding: 24px 28px 48px; background: var(--dsw-alias-bg-base);
+        color: var(--dsw-alias-label-primary); }
+      .wbk-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 6px; }
+      .wbk-title { margin: 0; font-size: 20px; font-weight: 650; line-height: 1.3; }
+      .wbk-sub { margin: 0 0 16px; font-size: 12px; line-height: 1.7; color: var(--dsw-alias-label-secondary); }
+      .wbk-btn { font-size: 12px; padding: 5px 11px; border-radius: 7px; cursor: pointer;
+        border: 1px solid var(--dsw-alias-border-l1); background: transparent;
+        color: var(--dsw-alias-label-secondary); transition: background .15s, color .15s, border-color .15s; }
+      .wbk-btn:hover { background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l2);
+        color: var(--dsw-alias-label-primary); }
+      .wbk-btn:active { transform: scale(.96); }
+      .wbk-btn:disabled { opacity: .5; cursor: default; transform: none; }
+      .wbk-btn-primary { background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l2);
+        color: var(--dsw-alias-label-primary); font-weight: 600; }
+      .wbk-btn-primary:hover { background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-brand-primary); }
+      .wbk-btn-danger:hover { color: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); }
+      .wbk-banner { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; margin-bottom: 14px;
+        border-radius: 9px; font-size: 12px; line-height: 1.6;
+        border: 1px solid var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); }
+      .wbk-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+      .wbk-search { flex: 1; box-sizing: border-box; padding: 6px 10px; font-size: 12px; border-radius: 8px;
+        border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-base);
+        color: var(--dsw-alias-label-primary); outline: none; }
+      .wbk-search:focus { border-color: var(--dsw-alias-border-l2); }
+      .wbk-count { font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+      .wbk-list { display: flex; flex-direction: column; gap: 8px; }
+      .wbk-row { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 10px;
+        border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1);
+        transition: border-color .15s, background .15s; }
+      .wbk-row:hover { border-color: var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); }
+      .wbk-main { flex: 1; min-width: 0; }
+      .wbk-name { font-size: 13px; font-weight: 600; line-height: 1.4; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .wbk-chip { font-size: 11px; padding: 1px 7px; border-radius: 999px; font-weight: 400;
+        border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); }
+      .wbk-note { margin-top: 3px; font-size: 11.5px; line-height: 1.5; color: var(--dsw-alias-label-secondary);
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .wbk-side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex-shrink: 0; }
+      .wbk-mask { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px;
+        color: var(--dsw-alias-label-secondary); letter-spacing: .3px; }
+      .wbk-field { font-size: 10.5px; text-transform: uppercase; letter-spacing: .5px;
+        color: var(--dsw-alias-label-secondary); opacity: .8; }
+      .wbk-actions { display: flex; gap: 6px; }
+      .wbk-actions .wbk-btn { padding: 3px 8px; font-size: 11px; }
+      .wbk-meta { font-size: 11px; color: var(--dsw-alias-label-secondary); }
+      .wbk-empty { display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 10px; padding: 56px 16px; border-radius: 12px; border: 1px dashed var(--dsw-alias-border-l1);
+        color: var(--dsw-alias-label-secondary); font-size: 12.5px; text-align: center; }
+      .wbk-audit { margin-top: 26px; border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 14px; }
+      .wbk-audit summary { cursor: pointer; font-size: 12px; color: var(--dsw-alias-label-secondary); user-select: none; }
+      .wbk-audit-row { display: flex; gap: 10px; padding: 5px 0; font-size: 11.5px; line-height: 1.5;
+        color: var(--dsw-alias-label-secondary); border-bottom: 1px solid var(--dsw-alias-border-l1); }
+      .wbk-audit-row:last-child { border-bottom: none; }
+      .wbk-audit-time { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; flex-shrink: 0; }
+      .wbk-mask-modal { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center;
+        justify-content: center; background: rgba(0,0,0,.45); }
+      .wbk-modal { width: 520px; max-width: 92vw; max-height: 86vh; display: flex; flex-direction: column;
+        box-sizing: border-box; padding: 20px; border-radius: 12px; background: var(--dsw-alias-bg-layer-2);
+        color: var(--dsw-alias-label-primary); box-shadow: 0 18px 50px rgba(0,0,0,.45);
+        border: 1px solid var(--dsw-alias-border-l1); }
+      .wbk-modal-title { font-size: 15px; font-weight: 620; margin-bottom: 4px; }
+      .wbk-modal-desc { font-size: 12px; line-height: 1.6; color: var(--dsw-alias-label-secondary); margin-bottom: 14px; }
+      .wbk-form { display: flex; flex-direction: column; gap: 10px; overflow-y: auto; min-height: 0; }
+      .wbk-label { font-size: 11.5px; color: var(--dsw-alias-label-secondary); margin-bottom: 3px; display: block; }
+      .wbk-input { width: 100%; box-sizing: border-box; padding: 6px 9px; font-size: 12.5px; border-radius: 7px;
+        border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-base);
+        color: var(--dsw-alias-label-primary); outline: none; font-family: inherit; }
+      .wbk-input:focus { border-color: var(--dsw-alias-border-l2); }
+      .wbk-input-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .wbk-value-row { display: flex; gap: 6px; }
+      .wbk-value-row .wbk-input { flex: 1; }
+      .wbk-hint { font-size: 11px; line-height: 1.5; color: var(--dsw-alias-label-secondary); opacity: .85; }
+      .wbk-error { font-size: 11.5px; color: var(--dsw-alias-state-error-primary); line-height: 1.5; }
+      .wbk-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+      .wbk-toast { position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%); z-index: 90;
+        font-size: 12.5px; padding: 8px 16px; border-radius: 999px; background: var(--dsw-alias-bg-overlay);
+        color: var(--dsw-alias-label-primary); border: 1px solid var(--dsw-alias-border-l1);
+        box-shadow: 0 8px 28px rgba(0,0,0,.28); }
+    `;
+
+    function useKeysStyles() {
+      useEffect(() => {
+        const existing = document.querySelector('style[data-plugin="dsh-workbench-keys"]');
+        if (existing) existing.remove();
+        const style = document.createElement('style');
+        style.dataset.plugin = 'dsh-workbench-keys';
+        style.textContent = KEYS_STYLE_TEXT;
+        document.head.appendChild(style);
+        return () => {
+          try { style.remove(); } catch (_error) { /* ignore */ }
+        };
+      }, []);
+    }
+
+    // ── 弹窗外壳 ────────────────────────────────────────────────────────
+    function KeysModal(props) {
+      const { title, desc, children, footer, onClose } = props;
+      useEffect(() => {
+        const onKey = (event) => {
+          if (event.key === 'Escape') onClose();
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+      }, [onClose]);
+      return h('div', { className: 'wbk-mask-modal', onClick: onClose },
+        h('div', { className: 'wbk-modal', onClick: (event) => event.stopPropagation() },
+          h('div', { className: 'wbk-modal-title' }, title),
+          desc ? h('div', { className: 'wbk-modal-desc' }, desc) : null,
+          children,
+          footer ? h('div', { className: 'wbk-foot' }, footer) : null,
+        ),
+      );
+    }
+
+    function KeysField(props) {
+      return h('div', null,
+        h('label', { className: 'wbk-label' }, props.label),
+        props.children,
+        props.hint ? h('div', { className: 'wbk-hint', style: { marginTop: 3 } }, props.hint) : null,
+      );
+    }
+
+    // ── 主视图 ──────────────────────────────────────────────────────────
+    function KeysView() {
+      useKeysStyles();
+      const [items, setItems] = useState([]);
+      const [stats, setStats] = useState({ count: 0, used: 0, dir: '' });
+      const [dpapi, setDpapi] = useState({ ok: true, error: '' });
+      const [loading, setLoading] = useState(true);
+      const [error, setError] = useState('');
+      const [query, setQuery] = useState('');
+      const [audit, setAudit] = useState([]);
+      const [toast, setToast] = useState('');
+      const [dialog, setDialog] = useState(null);
+      const [busy, setBusy] = useState(false);
+
+      const flash = (message) => {
+        setToast(message);
+        window.setTimeout(() => setToast(''), 2400);
+      };
+
+      const load = useCallback(async () => {
+        try {
+          const json = await keysApi('/wb/workbench/keys/list');
+          setItems(json.items || []);
+          setStats(json.stats || { count: 0, used: 0, dir: '' });
+          setDpapi(json.dpapi || { ok: true, error: '' });
+          setError('');
+        } catch (err) {
+          setError(err.message);
+        } finally {
+          setLoading(false);
+        }
+      }, []);
+
+      const loadAudit = useCallback(async () => {
+        try {
+          const json = await keysApi('/wb/workbench/keys/audit?limit=40');
+          setAudit(json.records || []);
+        } catch (_error) {
+          setAudit([]);
+        }
+      }, []);
+
+      useEffect(() => {
+        load();
+        loadAudit();
+      }, [load, loadAudit]);
+
+      const filtered = query.trim()
+        ? items.filter((item) => {
+            const hay = [item.name, item.purpose, item.note, item.field, ...(item.tags || [])]
+              .filter(Boolean).join(' ').toLowerCase();
+            return hay.includes(query.trim().toLowerCase());
+          })
+        : items;
+
+      const run = async (task, successText) => {
+        setBusy(true);
+        try {
+          await task();
+          if (successText) flash(successText);
+          await load();
+          await loadAudit();
+          setDialog(null);
+        } catch (err) {
+          setError(err.message);
+        } finally {
+          setBusy(false);
+        }
+      };
+
+      // 新增
+      const [draft, setDraft] = useState({ name: '', purpose: '', note: '', field: '', tags: '', value: '' });
+      const [revealed, setRevealed] = useState(false);
+      const openAdd = () => {
+        setDraft({ name: '', purpose: '', note: '', field: '', tags: '', value: '' });
+        setRevealed(false);
+        setError('');
+        setDialog({ kind: 'add' });
+      };
+      const submitAdd = () => run(async () => {
+        if (!draft.name.trim()) throw new Error('名称不能为空');
+        if (!draft.value.trim()) throw new Error('密钥不能为空');
+        await keysApi('/wb/workbench/keys/add', {
+          name: draft.name.trim(),
+          purpose: draft.purpose.trim(),
+          note: draft.note.trim(),
+          field: draft.field.trim(),
+          tags: draft.tags.split(/[,，\s]+/).filter(Boolean),
+          value: draft.value,
+        });
+      }, '已加密保存');
+
+      // 编辑元数据
+      const [meta, setMeta] = useState({ id: '', name: '', purpose: '', note: '', field: '', tags: '' });
+      const openEdit = (item) => {
+        setMeta({
+          id: item.id,
+          name: item.name,
+          purpose: item.purpose || '',
+          note: item.note || '',
+          field: item.field || '',
+          tags: (item.tags || []).join(', '),
+        });
+        setError('');
+        setDialog({ kind: 'edit', item });
+      };
+      const submitEdit = () => run(async () => {
+        if (!meta.name.trim()) throw new Error('名称不能为空');
+        await keysApi('/wb/workbench/keys/annotate', {
+          id: meta.id,
+          name: meta.name.trim(),
+          purpose: meta.purpose.trim(),
+          note: meta.note.trim(),
+          field: meta.field.trim(),
+          tags: meta.tags.split(/[,，\s]+/).filter(Boolean),
+        });
+      }, '已更新');
+
+      // 替换值
+      const [newValue, setNewValue] = useState('');
+      const [replaceRevealed, setReplaceRevealed] = useState(false);
+      const openReplace = (item) => {
+        setNewValue('');
+        setReplaceRevealed(false);
+        setError('');
+        setDialog({ kind: 'replace', item });
+      };
+      const submitReplace = () => run(async () => {
+        if (!newValue.trim()) throw new Error('新密钥不能为空');
+        await keysApi('/wb/workbench/keys/replace', { id: dialog.item.id, value: newValue });
+      }, '已替换');
+
+      const submitRemove = (item) => run(async () => {
+        await keysApi('/wb/workbench/keys/remove', { id: item.id });
+      }, '已删除');
+
+      const header = h('div', { className: 'wbk-head' },
+        h('div', null,
+          h('h2', { className: 'wbk-title' }, '密钥'),
+          h('p', { className: 'wbk-sub' },
+            '本机加密保存。粘贴存入后页面只显示掩码；AI 只能按用途/备注检索到条目，并通过代发请求使用它——它读不到明文，你也不需要记。'),
+        ),
+        h('button', { className: 'wbk-btn dk-btn-primary', onClick: openAdd, disabled: !dpapi.ok }, '＋ 新增密钥'),
+      );
+
+      const dpapiBanner = dpapi.ok ? null : h('div', { className: 'wbk-banner' },
+        h('span', null, '⚠'),
+        h('span', null, `加密不可用：${dpapi.error || 'DPAPI 自检失败'}。密钥无法安全保存，新增已禁用。`),
+      );
+
+      const toolbar = h('div', { className: 'wbk-toolbar' },
+        h('input', {
+          className: 'wbk-search',
+          placeholder: '按名称 / 用途 / 备注过滤…',
+          value: query,
+          onChange: (event) => setQuery(event.target.value),
+        }),
+        h('span', { className: 'wbk-count' }, `${filtered.length} / ${items.length} 条`),
+      );
+
+      const row = (item) => h('div', { className: 'wbk-row', key: item.id },
+        h('div', { className: 'wbk-main' },
+          h('div', { className: 'wbk-name' },
+            h('span', null, item.name),
+            item.purpose ? h('span', { className: 'wbk-chip' }, item.purpose) : null,
+            (item.tags || []).map((tag) => h('span', { className: 'wbk-chip', key: tag, style: { opacity: .75 } }, tag)),
+          ),
+          item.note ? h('div', { className: 'wbk-note', title: item.note }, item.note) : null,
+          h('div', { className: 'wbk-meta', style: { marginTop: 4 } },
+            `最近使用：${whenText(item.lastUsedAt)} · 共 ${item.uses || 0} 次`),
+        ),
+        h('div', { className: 'wbk-side' },
+          item.field ? h('span', { className: 'wbk-field' }, item.field) : null,
+          h('span', { className: 'wbk-mask' }, item.masked),
+          h('div', { className: 'wbk-actions' },
+            h('button', { className: 'wbk-btn', onClick: () => openEdit(item) }, '编辑'),
+            h('button', { className: 'wbk-btn', onClick: () => openReplace(item) }, '替换'),
+            h('button', {
+              className: 'wbk-btn dk-btn-danger',
+              onClick: () => setDialog({ kind: 'delete', item }),
+            }, '删除'),
+          ),
+        ),
+      );
+
+      const list = loading
+        ? h('div', { className: 'wbk-empty' }, '读取中…')
+        : filtered.length === 0
+          ? h('div', { className: 'wbk-empty' },
+              h('div', null, items.length === 0 ? '密钥库还是空的' : '没有匹配的条目'),
+              h('div', { style: { fontSize: 11.5 } },
+                items.length === 0 ? '点右上角「新增密钥」，把要用到的 API Key / Token 粘进来。' : '换个关键词试试。'),
+            )
+          : h('div', { className: 'wbk-list' }, filtered.map(row));
+
+      const auditBlock = h('details', { className: 'wbk-audit' },
+        h('summary', null, `使用审计（最近 ${audit.length} 条，不含密钥内容）`),
+        audit.length === 0
+          ? h('div', { className: 'wbk-meta', style: { padding: '10px 0' } }, '还没有使用记录。')
+          : h('div', { style: { marginTop: 8 } }, audit.map((entry, index) => h('div', {
+              className: 'wbk-audit-row', key: `${entry.at}-${index}`,
+            },
+              h('span', { className: 'wbk-audit-time' }, whenText(entry.at)),
+              h('span', null, `${entry.action || 'use'} · ${entry.name || entry.id || '-'}${entry.mode ? ` · ${entry.mode}` : ''}${entry.session ? ` · ${entry.session}` : ''}${entry.error ? ` · 失败：${entry.error}` : ''}`),
+            ))),
+      );
+
+      return h('div', { className: 'wbk-page' },
+        header,
+        dpapiBanner,
+        error ? h('div', { className: 'wbk-banner', style: { marginTop: 4 } }, h('span', null, '⚠'), h('span', null, error)) : null,
+        toolbar,
+        list,
+        auditBlock,
+
+        dialog && dialog.kind === 'add' ? h(KeysModal, {
+          title: '新增密钥',
+          desc: '密钥只在保存那一刻经过页面；保存后立即丢弃原文，只保留加密密文与掩码。',
+          onClose: () => setDialog(null),
+          footer: [
+            h('button', { key: 'cancel', className: 'wbk-btn', onClick: () => setDialog(null) }, '取消'),
+            h('button', { key: 'ok', className: 'wbk-btn dk-btn-primary', onClick: submitAdd, disabled: busy },
+              busy ? '保存中…' : '加密保存'),
+          ],
+        },
+          h('div', { className: 'wbk-form' },
+            h(KeysField, { label: '名称（必填）' },
+              h('input', {
+                className: 'wbk-input', autoFocus: true, value: draft.name,
+                placeholder: '例如：阿里云 OSS',
+                onChange: (event) => setDraft({ ...draft, name: event.target.value }),
+              })),
+            h(KeysField, { label: '用途' },
+              h('input', {
+                className: 'wbk-input', value: draft.purpose,
+                placeholder: 'AI 按这个检索，例如：对象存储上传',
+                onChange: (event) => setDraft({ ...draft, purpose: event.target.value }),
+              })),
+            h(KeysField, { label: '备注' },
+              h('input', {
+                className: 'wbk-input', value: draft.note,
+                placeholder: '可选，例如：生产账号，只读',
+                onChange: (event) => setDraft({ ...draft, note: event.target.value }),
+              })),
+            h(KeysField, { label: '标签' },
+              h('input', {
+                className: 'wbk-input', value: draft.tags,
+                placeholder: '可选，逗号分隔，例如：云, 上传',
+                onChange: (event) => setDraft({ ...draft, tags: event.target.value }),
+              })),
+            h(KeysField, { label: '字段名' },
+              h('input', {
+                className: 'wbk-input dk-input-mono', value: draft.field,
+                placeholder: '可选，例如：ACCESS_KEY_ID（代发请求时作为默认头名）',
+                onChange: (event) => setDraft({ ...draft, field: event.target.value }),
+              })),
+            h(KeysField, { label: '密钥（必填）', hint: '粘贴后页面不回显已保存的值；想看这段草稿可以按住「显示」。' },
+              h('div', { className: 'wbk-value-row' },
+                h('input', {
+                  className: 'wbk-input dk-input-mono', type: revealed ? 'text' : 'password',
+                  value: draft.value, placeholder: '粘贴密钥 / Token',
+                  autoComplete: 'off', spellCheck: false,
+                  onChange: (event) => setDraft({ ...draft, value: event.target.value }),
+                }),
+                h('button', {
+                  className: 'wbk-btn', onClick: () => setRevealed(!revealed), type: 'button',
+                }, revealed ? '隐藏' : '显示'),
+              )),
+          ),
+        ) : null,
+
+        dialog && dialog.kind === 'edit' ? h(KeysModal, {
+          title: '编辑条目',
+          desc: '只改名称 / 用途 / 备注 / 字段，密钥本身不动。',
+          onClose: () => setDialog(null),
+          footer: [
+            h('button', { key: 'cancel', className: 'wbk-btn', onClick: () => setDialog(null) }, '取消'),
+            h('button', { key: 'ok', className: 'wbk-btn dk-btn-primary', onClick: submitEdit, disabled: busy },
+              busy ? '保存中…' : '保存'),
+          ],
+        },
+          h('div', { className: 'wbk-form' },
+            h(KeysField, { label: '名称' },
+              h('input', {
+                className: 'wbk-input', value: meta.name,
+                onChange: (event) => setMeta({ ...meta, name: event.target.value }),
+              })),
+            h(KeysField, { label: '用途' },
+              h('input', {
+                className: 'wbk-input', value: meta.purpose,
+                onChange: (event) => setMeta({ ...meta, purpose: event.target.value }),
+              })),
+            h(KeysField, { label: '备注' },
+              h('input', {
+                className: 'wbk-input', value: meta.note,
+                onChange: (event) => setMeta({ ...meta, note: event.target.value }),
+              })),
+            h(KeysField, { label: '标签' },
+              h('input', {
+                className: 'wbk-input', value: meta.tags,
+                onChange: (event) => setMeta({ ...meta, tags: event.target.value }),
+              })),
+            h(KeysField, { label: '字段名' },
+              h('input', {
+                className: 'wbk-input dk-input-mono', value: meta.field,
+                onChange: (event) => setMeta({ ...meta, field: event.target.value }),
+              })),
+          ),
+        ) : null,
+
+        dialog && dialog.kind === 'replace' ? h(KeysModal, {
+          title: `替换密钥 · ${dialog.item.name}`,
+          desc: '输入新的密钥值，旧值会被覆盖作废，页面不会回显。',
+          onClose: () => setDialog(null),
+          footer: [
+            h('button', { key: 'cancel', className: 'wbk-btn', onClick: () => setDialog(null) }, '取消'),
+            h('button', { key: 'ok', className: 'wbk-btn dk-btn-primary', onClick: submitReplace, disabled: busy },
+              busy ? '保存中…' : '加密保存'),
+          ],
+        },
+          h('div', { className: 'wbk-form' },
+            h(KeysField, { label: '新密钥' },
+              h('div', { className: 'wbk-value-row' },
+                h('input', {
+                  className: 'wbk-input dk-input-mono', type: replaceRevealed ? 'text' : 'password',
+                  autoFocus: true, value: newValue, placeholder: '粘贴新的密钥',
+                  autoComplete: 'off', spellCheck: false,
+                  onChange: (event) => setNewValue(event.target.value),
+                }),
+                h('button', {
+                  className: 'wbk-btn', type: 'button',
+                  onClick: () => setReplaceRevealed(!replaceRevealed),
+                }, replaceRevealed ? '隐藏' : '显示'),
+              )),
+          ),
+        ) : null,
+
+        dialog && dialog.kind === 'delete' ? h(KeysModal, {
+          title: `删除「${dialog.item.name}」？`,
+          desc: '删除后不能恢复；如果 AI 正在用它，之后的调用会失败。',
+          onClose: () => setDialog(null),
+          footer: [
+            h('button', { key: 'cancel', className: 'wbk-btn', onClick: () => setDialog(null) }, '取消'),
+            h('button', {
+              key: 'ok', className: 'wbk-btn dk-btn-danger', onClick: () => submitRemove(dialog.item), disabled: busy,
+            }, busy ? '删除中…' : '确认删除'),
+          ],
+        }, null) : null,
+
+        toast ? h('div', { className: 'wbk-toast' }, toast) : null,
+      );
+    }
+
+
     function createApi(ctx) {
       const api = {
         /**
@@ -2426,6 +2950,27 @@ div[data-row-key^="session:"].dsh-glow-on > span:first-child > svg,
           order: -20,
           tab: false,
         }), 'workbench: settings view');
+
+        // 密钥库：跟功能开关走，关掉时把 tab 一起摘掉。
+        ctx.effect(() => {
+          let dispose = null;
+          const sync = () => {
+            if (dispose) { dispose(); dispose = null; }
+            if (features.getSnapshot().keys) {
+              dispose = api.registerView({
+                id: 'keys',
+                title: '密钥',
+                subtitle: '本机加密密钥库',
+                icon: KeysIcon,
+                component: KeysView,
+                order: 45,
+              });
+            }
+          };
+          sync();
+          const unsubscribe = features.subscribe(sync);
+          return () => { unsubscribe(); if (dispose) dispose(); };
+        }, 'workbench: keys view');
 
         const balance = createBalanceStore(ctx);
         try {

@@ -3,6 +3,19 @@
 按包分节记录变更，版本号是各自包的 semver（外壳在本仓库，模块在各自仓库）。
 0.1.8 及更早的版本没有留档，可查 `git log` 或 npm 上对应版本的 tarball。
 
+## @philomelcc/dsh-workbench 0.1.17
+
+### 新增
+
+- **内置功能「密钥管理」**：工作台新增「密钥」页（模块行，可随功能开关关闭）。粘贴存入 API Key / Token，值用 **Windows DPAPI** 加密后存 `$DSH_HOME/key-vault/vault.json`，页面只显示掩码；支持名称/用途/备注/标签与「编辑 / 替换 / 删除」，底部有使用审计（不含内容）。
+- **Host 半新增三个 Agent 工具**：`key_search`（按名称/用途/备注/标签检索，返回值只有元数据与掩码）、`key_annotate`（改元数据）、`key_use`（Host 在内存里解出值后代发 HTTP，支持 bearer / 自定义头 / query / basic；响应里若回显密钥替换成 `[redacted]`）。
+- 新增依赖 `koffi`（FFI 调 `crypt32.dll` 做 DPAPI）。存储与工具在 `lib/`，端点 `/wb/workbench/keys/*`（仅回环、永不返回明文）。
+- 注意：只支持 Windows；只做 HTTP 代发，跑 `gh`/`aws` 这类 CLI 不在范围。
+
+### 修复
+
+- 深色主题下品牌色底 + 白字的按钮会变成白底白字（不可见），密钥页的主按钮改用 `bg-layer-2` 底 + 主文字色。
+
 ## @philomelcc/dsh-workbench 0.1.16
 
 ### 移除

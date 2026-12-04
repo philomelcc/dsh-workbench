@@ -40,6 +40,7 @@ Besides the navigation layers, the shell ships a few **individually switchable**
 | Restart | on | one-click restart of the web host; **needs an external supervisor**: set `DSH_RESTART_TASK` (a Windows scheduled task name) or `DSH_RESTART_CMD` (any command). Without one the button reports it instead of killing the server |
 | Running glow | on | flowing glow around the session row while it is working |
 | Turn cost | on | token and cost estimate shown after each turn |
+| Key vault | on | `Keys` page: paste API keys / tokens into a local DPAPI-encrypted store; the agent can search by purpose and use them through a Host-proxied HTTP call, never reading the plaintext |
 
 If you only want the navigation layers, turn the rest off and let another plugin own them — the switches persist in `localStorage`. The settings page also lists the modules that registered a page (they are the tabs in the second row).
 
