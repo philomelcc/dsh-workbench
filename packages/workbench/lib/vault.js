@@ -37,9 +37,13 @@ export function maskValue(value) {
   const providerEnd = sep + 1;
   const hidden = chars.length - providerEnd - 5 - 4;
   if (hidden < 8) return "•".repeat(Math.min(chars.length, 32));
+  // 长值（PEM 证书、很长的 token）只露首尾，中间固定一小段，否则一行几百个点会撑爆页面。
+  const shown = Math.min(hidden, 24);
+  const suffix = hidden > shown ? `…(${hidden})` : "";
   return (
     chars.slice(0, providerEnd + 5).join("") +
-    "•".repeat(hidden) +
+    "•".repeat(shown) +
+    suffix +
     chars.slice(-4).join("")
   );
 }

@@ -40,6 +40,12 @@ await check("掩码：长串也用圆点，不泄露原文", async () => {
   const masked = maskValue(raw);
   assert.ok(!masked.includes(raw));
 });
+check("掩码：超长值（PEM 证书）长度有上限，不撑爆页面", async () => {
+  const pem = "-----BEGIN CERTIFICATE-----\n" + "A".repeat(900) + "\n-----END CERTIFICATE-----\n";
+  const masked = maskValue(pem);
+  assert.ok(masked.length <= 50, `掩码长度 ${masked.length} 超过上限`);
+  assert.ok(masked.includes("…("), "超长值应标注被隐藏的码点数");
+});
 
 // 3. 新增 → 落盘加密
 const secret = "sk-test-守护进程-9f8e7d6c5b4a3210";
